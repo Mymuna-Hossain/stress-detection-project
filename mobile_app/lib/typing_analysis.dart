@@ -35,9 +35,27 @@ class _TypingAnalysisPageState extends State<TypingAnalysisPage> {
 
   bool _isLoading = false;
   bool _hasStartedTyping = false;
+  int _backspaceCount = 0;
+  int _lastTextLength = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller.addListener(_onTextChanged);
+  }
+
+  void _onTextChanged() {
+    if (!_hasStartedTyping) return;
+    final currentLength = _controller.text.length;
+    if (currentLength < _lastTextLength) {
+      _backspaceCount += (_lastTextLength - currentLength);
+    }
+    _lastTextLength = currentLength;
+  }
 
   @override
   void dispose() {
+    _controller.removeListener(_onTextChanged);
     _controller.dispose();
     _sleepController.dispose();
     _stopwatch.stop();
@@ -46,6 +64,8 @@ class _TypingAnalysisPageState extends State<TypingAnalysisPage> {
 
   void _startTyping() {
     _controller.clear();
+    _backspaceCount = 0;
+    _lastTextLength = 0;
 
     _stopwatch
       ..reset()
@@ -154,7 +174,8 @@ class _TypingAnalysisPageState extends State<TypingAnalysisPage> {
         ? 0.0
         : wordMistakes / target.length;
 
-    final difficultyScore = mistakes.toDouble();
+    final difficultyScore =
+        (_backspaceCount > 0 ? _backspaceCount : mistakes).toDouble();
 
     setState(() {
       _isLoading = true;

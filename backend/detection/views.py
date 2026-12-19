@@ -39,6 +39,13 @@ TYPING_MODEL_PATH = BASE_DIR / "ml_models" / "stress_model.pkl"
 # LOAD VOICE MODEL
 # =====================================================
 
+VOICE_MODEL_VERSION = 2
+VOICE_FEATURE_COLUMNS = [
+    "pitch",
+    *[f"mfcc_{i}" for i in range(2, 14)],
+]
+
+
 def _train_and_save_voice_model():
     import joblib
     import pandas as pd
@@ -46,15 +53,22 @@ def _train_and_save_voice_model():
 
     csv_path = BASE_DIR / "ml_training" / "voice" / "ravdess_voice_features.csv"
     df = pd.read_csv(csv_path)
-    columns = [
-        "energy",
-        "pitch",
-        *[f"mfcc_{i}" for i in range(1, 14)],
-    ]
-    model = RandomForestClassifier(n_estimators=100, random_state=42, n_jobs=-1)
-    model.fit(df[columns], df["emotion"])
-    joblib.dump({"model": model, "feature_columns": columns}, VOICE_MODEL_PATH)
-    return model, columns
+    model = RandomForestClassifier(
+        n_estimators=200,
+        class_weight="balanced",
+        random_state=42,
+        n_jobs=-1,
+    )
+    model.fit(df[VOICE_FEATURE_COLUMNS], df["emotion"])
+    joblib.dump(
+        {
+            "model": model,
+            "feature_columns": VOICE_FEATURE_COLUMNS,
+            "version": VOICE_MODEL_VERSION,
+        },
+        VOICE_MODEL_PATH,
+    )
+    return model, list(VOICE_FEATURE_COLUMNS)
 
 
 @lru_cache(maxsize=1)
@@ -69,36 +83,24 @@ def load_voice_model():
 
         loaded_data = joblib.load(VOICE_MODEL_PATH)
 
-        if isinstance(loaded_data, dict):
-            if "model" not in loaded_data:
-                raise ValueError(
-                    "voice_model.pkl does not contain a 'model' key."
-                )
-            model = loaded_data["model"]
-            columns = loaded_data.get(
-                "feature_columns",
-                [
-                    "energy",
-                    "pitch",
-                    *[f"mfcc_{i}" for i in range(1, 14)],
-                ],
-            )
-        else:
-            model = loaded_data
-            columns = [
-                "energy",
-                "pitch",
-                *[f"mfcc_{i}" for i in range(1, 14)],
-            ]
+        if not isinstance(loaded_data, dict):
+            raise ValueError("Legacy voice model format.")
+
+        if loaded_data.get("version") != VOICE_MODEL_VERSION:
+            raise ValueError("Outdated voice model version.")
+
+        model = loaded_data["model"]
+        columns = list(loaded_data["feature_columns"])
 
         # Smoke-test predict to catch sklearn Cython version mismatches immediately
         import numpy as np
         model.predict(np.zeros((1, len(columns)), dtype=np.float32))
-        return model, list(columns)
+        return model, columns
     except Exception as exc:
         logger.warning(
-            "Voice model load failed (%s); retraining compatible model from CSV.",
+            "Voice model load failed (%s); retraining volume-invariant v%d model from CSV.",
             exc,
+            VOICE_MODEL_VERSION,
         )
         return _train_and_save_voice_model()
 
@@ -106,6 +108,9 @@ def load_voice_model():
 # =====================================================
 # LOAD TYPING MODEL
 # =====================================================
+
+TYPING_MODEL_VERSION = 2
+
 
 def _train_and_save_typing_model():
     import joblib
@@ -123,9 +128,16 @@ def _train_and_save_typing_model():
     df = pd.read_csv(csv_path)
     X = df[TYPING_FEATURES].fillna(0)
     y = df["self_stress_level"]
-    model = RandomForestClassifier(n_estimators=200, random_state=42)
+    model = RandomForestClassifier(
+        n_estimators=200,
+        class_weight="balanced",
+        random_state=42,
+    )
     model.fit(X, y)
-    joblib.dump(model, TYPING_MODEL_PATH)
+    joblib.dump(
+        {"model": model, "version": TYPING_MODEL_VERSION},
+        TYPING_MODEL_PATH,
+    )
     return model
 
 
@@ -139,15 +151,22 @@ def load_typing_model():
                 f"Typing model not found: {TYPING_MODEL_PATH}"
             )
 
-        model = joblib.load(TYPING_MODEL_PATH)
+        loaded_data = joblib.load(TYPING_MODEL_PATH)
+        if not isinstance(loaded_data, dict):
+            raise ValueError("Legacy typing model format.")
+        if loaded_data.get("version") != TYPING_MODEL_VERSION:
+            raise ValueError("Outdated typing model version.")
+
+        model = loaded_data["model"]
         # Smoke-test predict to catch sklearn Cython version mismatches immediately
         import numpy as np
         model.predict(np.zeros((1, len(TYPING_FEATURES)), dtype=float))
         return model
     except Exception as exc:
         logger.warning(
-            "Typing model load failed (%s); retraining compatible model from CSV.",
+            "Typing model load failed (%s); retraining balanced v%d model from CSV.",
             exc,
+            TYPING_MODEL_VERSION,
         )
         return _train_and_save_typing_model()
 
@@ -231,6 +250,17 @@ def face_stress_analysis(request):
         if image is None:
             return Response(
                 {"error": "Invalid image file."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        if float(image.mean()) < 15.0:
+            return Response(
+                {
+                    "error": (
+                        "The photo is too dark. Please move to a brighter "
+                        "area and try again."
+                    )
+                },
                 status=status.HTTP_400_BAD_REQUEST
             )
 
@@ -403,12 +433,33 @@ class VoiceAnalysisView(APIView):
                     status=status.HTTP_400_BAD_REQUEST
                 )
 
-            # Energy
-            energy = float(np.mean(y ** 2))
+            # Trim leading/trailing silence so quiet padding doesn't skew features
+            y_trimmed, _ = librosa.effects.trim(y, top_db=25)
+            if len(y_trimmed) >= int(sr * 0.2):
+                y = y_trimmed
+            del y_trimmed
 
-            # Pitch - same method as training
+            raw_rms = float(np.sqrt(np.mean(y ** 2)))
+            if raw_rms < 1e-4:
+                return Response(
+                    {
+                        "error": (
+                            "Audio is too quiet or silent. Please speak "
+                            "clearly into the microphone."
+                        )
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            # Loudness-normalize audio so loud vs quiet voices get consistent features
+            target_rms = 0.01
+            y_norm = np.clip(y * (target_rms / raw_rms), -1.0, 1.0).astype(np.float32)
+            energy = float(np.mean(y_norm ** 2))
+            del y
+
+            # Pitch extracted from normalized audio
             pitches = librosa.yin(
-                y,
+                y_norm,
                 fmin=50,
                 fmax=min(2000, sr / 2 - 1),
                 sr=sr
@@ -423,9 +474,9 @@ class VoiceAnalysisView(APIView):
 
             del pitches
 
-            # MFCC
+            # MFCC extracted from normalized audio (model uses timbre coeffs mfcc_2..13)
             mfcc = librosa.feature.mfcc(
-                y=y,
+                y=y_norm,
                 sr=sr,
                 n_mfcc=13
             )
@@ -433,7 +484,7 @@ class VoiceAnalysisView(APIView):
             mfcc_features = np.mean(mfcc, axis=1)
 
             del mfcc
-            del y
+            del y_norm
 
             feature_values = {
                 "energy": energy,
@@ -472,6 +523,17 @@ class VoiceAnalysisView(APIView):
             confidence = None
             emotion_warning = None
 
+            emotion_base_map = {
+                "calm": 10,
+                "happy": 20,
+                "neutral": 25,
+                "surprised": 40,
+                "sad": 50,
+                "disgust": 60,
+                "angry": 75,
+                "fearful": 85,
+            }
+
             if hasattr(voice_model, "predict_proba"):
 
                 probs = voice_model.predict_proba(features)[0]
@@ -486,44 +548,35 @@ class VoiceAnalysisView(APIView):
 
                 confidence = float(np.max(probs))
 
-                if confidence < 0.40:
+                if confidence < 0.35:
                     emotion_warning = (
-                        "Emotion prediction is uncertain. "
-                        "Speaking loudly does not necessarily mean anger."
+                        "Voice tone is mixed. Try speaking naturally for "
+                        "10-15 seconds in a quiet place."
                     )
 
-            emotion_base = {
-                "calm": 10,
-                "happy": 20,
-                "neutral": 25,
-                "surprised": 40,
-                "sad": 50,
-                "disgust": 60,
-                "angry": 75,
-                "fearful": 85
-            }.get(emotion, 40)
+                weighted_base = sum(
+                    float(prob) * emotion_base_map.get(str(label).strip().lower(), 40)
+                    for label, prob in zip(voice_model.classes_, probs)
+                )
+            else:
+                weighted_base = emotion_base_map.get(emotion, 40)
 
-            energy_adjustment = np.clip(
-                (np.log10(max(energy, 1e-8)) + 2.5) * 4,
-                -8,
-                8
-            )
-
+            # Gentle pitch adjustment only (no loudness penalty)
             pitch_adjustment = np.clip(
-                (pitch - 180) / 25,
-                -6,
-                6
+                (pitch - 180) / 35,
+                -5,
+                5
             )
 
             score = int(round(np.clip(
-                emotion_base + energy_adjustment + pitch_adjustment,
+                weighted_base + pitch_adjustment,
                 0,
                 100
             )))
 
             if score < 40:
                 level = "Low"
-            elif score < 85:
+            elif score < 70:
                 level = "Moderate"
             else:
                 level = "High"
@@ -541,8 +594,8 @@ class VoiceAnalysisView(APIView):
                 "voice_energy": round(energy, 6),
                 "voice_pitch": round(pitch, 2),
                 "message": (
-                    "Experimental demo score based on emotion, energy "
-                    "and pitch. Not a validated stress measurement."
+                    "Volume-normalized voice emotion estimate. "
+                    "Not a validated medical assessment."
                 )
             })
 
@@ -638,7 +691,26 @@ def typing_stress_analysis(request):
                 f"Unexpected model prediction: {prediction}"
             )
 
-        result = result_mapping[prediction]
+        result = dict(result_mapping[prediction])
+
+        if hasattr(typing_model, "predict_proba"):
+            probs = typing_model.predict_proba(features)[0]
+            class_scores = {0: 15, 1: 50, 2: 85}
+            calibrated_score = int(round(np.clip(
+                sum(
+                    float(prob) * class_scores.get(int(cls), 50)
+                    for cls, prob in zip(typing_model.classes_, probs)
+                ),
+                0,
+                100,
+            )))
+            result["typing_stress_score"] = calibrated_score
+            if calibrated_score < 40:
+                result["stress_level"] = "Low"
+            elif calibrated_score < 70:
+                result["stress_level"] = "Moderate"
+            else:
+                result["stress_level"] = "High"
 
         return Response(
             {
