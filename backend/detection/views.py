@@ -39,60 +39,117 @@ TYPING_MODEL_PATH = BASE_DIR / "ml_models" / "stress_model.pkl"
 # LOAD VOICE MODEL
 # =====================================================
 
+def _train_and_save_voice_model():
+    import joblib
+    import pandas as pd
+    from sklearn.ensemble import RandomForestClassifier
+
+    csv_path = BASE_DIR / "ml_training" / "voice" / "ravdess_voice_features.csv"
+    df = pd.read_csv(csv_path)
+    columns = [
+        "energy",
+        "pitch",
+        *[f"mfcc_{i}" for i in range(1, 14)],
+    ]
+    model = RandomForestClassifier(n_estimators=100, random_state=42, n_jobs=-1)
+    model.fit(df[columns], df["emotion"])
+    joblib.dump({"model": model, "feature_columns": columns}, VOICE_MODEL_PATH)
+    return model, columns
+
+
 @lru_cache(maxsize=1)
 def load_voice_model():
     import joblib
 
-    if not VOICE_MODEL_PATH.exists():
-        raise FileNotFoundError(
-            f"Voice model not found: {VOICE_MODEL_PATH}"
-        )
-
-    loaded_data = joblib.load(VOICE_MODEL_PATH)
-
-    if isinstance(loaded_data, dict):
-
-        if "model" not in loaded_data:
-            raise ValueError(
-                "voice_model.pkl does not contain a 'model' key."
+    try:
+        if not VOICE_MODEL_PATH.exists():
+            raise FileNotFoundError(
+                f"Voice model not found: {VOICE_MODEL_PATH}"
             )
 
-        model = loaded_data["model"]
+        loaded_data = joblib.load(VOICE_MODEL_PATH)
 
-        columns = loaded_data.get(
-            "feature_columns",
-            [
+        if isinstance(loaded_data, dict):
+            if "model" not in loaded_data:
+                raise ValueError(
+                    "voice_model.pkl does not contain a 'model' key."
+                )
+            model = loaded_data["model"]
+            columns = loaded_data.get(
+                "feature_columns",
+                [
+                    "energy",
+                    "pitch",
+                    *[f"mfcc_{i}" for i in range(1, 14)],
+                ],
+            )
+        else:
+            model = loaded_data
+            columns = [
                 "energy",
                 "pitch",
-                *[f"mfcc_{i}" for i in range(1, 14)]
+                *[f"mfcc_{i}" for i in range(1, 14)],
             ]
+
+        # Smoke-test predict to catch sklearn Cython version mismatches immediately
+        import numpy as np
+        model.predict(np.zeros((1, len(columns)), dtype=np.float32))
+        return model, list(columns)
+    except Exception as exc:
+        logger.warning(
+            "Voice model load failed (%s); retraining compatible model from CSV.",
+            exc,
         )
-
-    else:
-        model = loaded_data
-        columns = [
-            "energy",
-            "pitch",
-            *[f"mfcc_{i}" for i in range(1, 14)]
-        ]
-
-    return model, list(columns)
+        return _train_and_save_voice_model()
 
 
 # =====================================================
 # LOAD TYPING MODEL
 # =====================================================
 
+def _train_and_save_typing_model():
+    import joblib
+    import pandas as pd
+    from sklearn.ensemble import RandomForestClassifier
+
+    csv_path = (
+        BASE_DIR
+        / "ml_training"
+        / "typing"
+        / "keystrokesense-main"
+        / "data"
+        / "sessions_with_features.csv"
+    )
+    df = pd.read_csv(csv_path)
+    X = df[TYPING_FEATURES].fillna(0)
+    y = df["self_stress_level"]
+    model = RandomForestClassifier(n_estimators=200, random_state=42)
+    model.fit(X, y)
+    joblib.dump(model, TYPING_MODEL_PATH)
+    return model
+
+
 @lru_cache(maxsize=1)
 def load_typing_model():
     import joblib
 
-    if not TYPING_MODEL_PATH.exists():
-        raise FileNotFoundError(
-            f"Typing model not found: {TYPING_MODEL_PATH}"
-        )
+    try:
+        if not TYPING_MODEL_PATH.exists():
+            raise FileNotFoundError(
+                f"Typing model not found: {TYPING_MODEL_PATH}"
+            )
 
-    return joblib.load(TYPING_MODEL_PATH)
+        model = joblib.load(TYPING_MODEL_PATH)
+        # Smoke-test predict to catch sklearn Cython version mismatches immediately
+        import numpy as np
+        model.predict(np.zeros((1, len(TYPING_FEATURES)), dtype=float))
+        return model
+    except Exception as exc:
+        logger.warning(
+            "Typing model load failed (%s); retraining compatible model from CSV.",
+            exc,
+        )
+        return _train_and_save_typing_model()
 
 
 TYPING_FEATURES = [
@@ -244,6 +301,24 @@ def face_stress_analysis(request):
                 "not a validated medical stress assessment."
             )
         })
+
+    except ValueError as exc:
+        msg = str(exc).lower()
+        if "face could not be detected" in msg or "no face" in msg:
+            return Response(
+                {
+                    "error": (
+                        "No face detected. Please position your face clearly "
+                        "in front of the camera with good lighting."
+                    )
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        logger.exception("FACE ANALYSIS VALUE ERROR")
+        return Response(
+            {"error": "Face analysis failed. Please try another photo."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
 
     except Exception:
         logger.exception("FACE ANALYSIS FAILED")

@@ -1,4 +1,5 @@
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:camera/camera.dart';
@@ -153,16 +154,30 @@ class _FaceAnalysisPageState extends State<FaceAnalysisPage> {
         ),
       );
 
-      final streamedResponse = await request.send();
+      final streamedResponse = await request
+          .send()
+          .timeout(const Duration(seconds: 60));
 
       final responseText =
           await streamedResponse.stream.bytesToString();
 
-      if (responseText.isEmpty) {
-        throw Exception('Empty response from Django.');
+      if (streamedResponse.statusCode == 502 ||
+          streamedResponse.statusCode == 503) {
+        throw Exception(
+          'Server is waking up. Please try again in a few seconds.',
+        );
       }
 
-      final decoded = jsonDecode(responseText);
+      if (responseText.isEmpty) {
+        throw Exception('Empty response from server.');
+      }
+
+      dynamic decoded;
+      try {
+        decoded = jsonDecode(responseText);
+      } catch (_) {
+        throw Exception('Server returned an unexpected response. Please try again.');
+      }
 
       if (decoded is! Map) {
         throw Exception('Unexpected API response.');
@@ -174,7 +189,7 @@ class _FaceAnalysisPageState extends State<FaceAnalysisPage> {
           streamedResponse.statusCode >= 300) {
         throw Exception(
           data['error']?.toString() ??
-              'API request failed: ${streamedResponse.statusCode}',
+              'Face analysis failed (${streamedResponse.statusCode}).',
         );
       }
 
@@ -214,12 +229,17 @@ class _FaceAnalysisPageState extends State<FaceAnalysisPage> {
           );
         }
       }
+    } on TimeoutException {
+      if (!mounted) return;
+
+      setState(() {
+        message = 'Request timed out. Please try again.';
+      });
     } catch (e) {
       if (!mounted) return;
 
       setState(() {
-        message = 'Analysis failed:\n$e\n'
-            'Check Django server and network connection.';
+        message = e.toString().replaceFirst('Exception: ', '');
       });
     } finally {
       if (mounted) {

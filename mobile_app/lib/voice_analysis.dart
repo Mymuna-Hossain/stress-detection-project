@@ -1,4 +1,5 @@
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show Platform;
 
@@ -119,22 +120,38 @@ class _VoiceAnalysisPageState extends State<VoiceAnalysisPage> {
         ),
       );
 
-      final streamedResponse = await request.send();
+      final streamedResponse = await request
+          .send()
+          .timeout(const Duration(seconds: 60));
       final response = await http.Response.fromStream(streamedResponse);
 
-      if (response.statusCode < 200 || response.statusCode >= 300) {
+      if (response.statusCode == 502 || response.statusCode == 503) {
         throw Exception(
-          'Server error ${response.statusCode}: ${response.body}',
+          'Server is waking up. Please try again in a few seconds.',
         );
       }
 
-      final decoded = jsonDecode(response.body);
+      dynamic decoded;
+      try {
+        decoded = jsonDecode(response.body);
+      } catch (_) {
+        throw Exception(
+          'Server returned an unexpected response. Please try again.',
+        );
+      }
 
       if (decoded is! Map) {
         throw Exception('Unexpected API response.');
       }
 
       final data = Map<String, dynamic>.from(decoded);
+
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw Exception(
+          data['error']?.toString() ??
+              'Voice analysis failed (${response.statusCode}).',
+        );
+      }
       final score =
           (data['voice_stress_score'] as num?)?.toDouble();
       final level = data['stress_level']?.toString();
@@ -158,11 +175,17 @@ class _VoiceAnalysisPageState extends State<VoiceAnalysisPage> {
           },
         );
       }
+    } on TimeoutException {
+      if (!mounted) return;
+
+      setState(() {
+        status = 'Request timed out. Please try again.';
+      });
     } catch (e) {
       if (!mounted) return;
 
       setState(() {
-        status = 'Analysis failed: $e';
+        status = e.toString().replaceFirst('Exception: ', '');
       });
     } finally {
       if (mounted) {

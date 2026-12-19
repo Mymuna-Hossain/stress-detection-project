@@ -123,7 +123,7 @@ class _TypingAnalysisPageState extends State<TypingAnalysisPage> {
     final charsPerSec = typedChars / elapsedSeconds;
 
     final mistakesPerChar =
-        typedChars == 0 ? 0.0 : mistakes / typedChars;
+        target.isEmpty ? 0.0 : mistakes / target.length;
 
     final typedWords = typed
         .split(RegExp(r'\s+'))
@@ -150,11 +150,11 @@ class _TypingAnalysisPageState extends State<TypingAnalysisPage> {
     wordMistakes +=
         (typedWords.length - targetWords.length).abs();
 
-    final wordMistakeRate = targetWords.isEmpty
+    final wordMistakeRate = target.isEmpty
         ? 0.0
-        : wordMistakes / targetWords.length;
+        : wordMistakes / target.length;
 
-    final difficultyScore = mistakesPerChar;
+    final difficultyScore = mistakes.toDouble();
 
     setState(() {
       _isLoading = true;
@@ -201,7 +201,7 @@ class _TypingAnalysisPageState extends State<TypingAnalysisPage> {
       if (!mounted) return;
 
       setState(() {
-        _errorMessage = 'Analysis failed: $e';
+        _errorMessage = e.toString().replaceFirst('Exception: ', '');
       });
     } finally {
       if (mounted) {
