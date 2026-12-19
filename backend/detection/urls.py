@@ -7,12 +7,14 @@ from .views import (
     typing_stress_analysis,
     combined_stress_analysis,
     RegisterView,
+    health_check,
 
 )
 from rest_framework_simplejwt.views import TokenObtainPairView
 
 
 urlpatterns = [
+    path('health/', health_check, name='health-check'),
     path('stress/', StressReportListCreateView.as_view()),
     path('stress/<int:pk>/', StressReportDetailView.as_view()),
     path('face-analysis/', face_stress_analysis, name='face-analysis'),

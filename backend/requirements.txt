@@ -5,6 +5,8 @@ django-cors-headers
 python-dotenv
 whitenoise
 gunicorn
+dj-database-url
+psycopg2-binary
 joblib
 numpy
 librosa

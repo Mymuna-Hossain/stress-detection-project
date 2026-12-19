@@ -1,4 +1,4 @@
-
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
@@ -8,6 +8,40 @@ class ApiService {
   // Online Django Backend URL
   static const String baseUrl =
       'https://stress-detection-backend-1.onrender.com';
+
+  static final http.Client _client = http.Client();
+  static const Duration _requestTimeout = Duration(seconds: 60);
+
+  // Safely decode JSON so HTML wake-up/error pages don't throw FormatException
+  static dynamic _tryDecodeJson(String body) {
+    try {
+      return jsonDecode(body);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static String _formatError(String prefix, http.Response response) {
+    final decoded = _tryDecodeJson(response.body);
+    if (decoded is Map && decoded.isNotEmpty) {
+      return '$prefix: ${response.statusCode} - $decoded';
+    }
+    if (response.statusCode == 502 || response.statusCode == 503) {
+      return '$prefix: Server is waking up (${response.statusCode}). Please try again in a few seconds.';
+    }
+    return '$prefix: ${response.statusCode}';
+  }
+
+  // Wake up Render backend silently in the background when the app starts
+  static Future<void> warmUpServer() async {
+    try {
+      await _client
+          .get(Uri.parse('$baseUrl/api/health/'))
+          .timeout(_requestTimeout);
+    } catch (_) {
+      // Ignore warm-up errors; real requests will surface errors to the user
+    }
+  }
 
   // Save JWT tokens after login
   static Future<void> saveTokens({
@@ -44,25 +78,27 @@ class ApiService {
   }) async {
     final url = Uri.parse('$baseUrl/api/register/');
 
-    final response = await http.post(
-      url,
-      headers: {
-        'Content-Type': 'application/json',
-        'Accept': 'application/json',
-      },
-      body: jsonEncode({
-        'username': username,
-        'email': email,
-        'password': password,
-      }),
-    );
+    final response = await _client
+        .post(
+          url,
+          headers: {
+            'Content-Type': 'application/json',
+            'Accept': 'application/json',
+          },
+          body: jsonEncode({
+            'username': username,
+            'email': email,
+            'password': password,
+          }),
+        )
+        .timeout(_requestTimeout);
 
-    final data = jsonDecode(response.body);
+    final data = _tryDecodeJson(response.body);
 
-    if (response.statusCode == 201) {
+    if (response.statusCode == 201 && data is Map) {
       return Map<String, dynamic>.from(data);
     } else {
-      throw Exception('Register Error: ${response.statusCode} - ${response.body}');
+      throw Exception(_formatError('Register Error', response));
     }
   }
 
@@ -73,21 +109,23 @@ class ApiService {
   }) async {
     final url = Uri.parse('$baseUrl/api/login/');
 
-    final response = await http.post(
-      url,
-      headers: {
-        'Content-Type': 'application/json',
-        'Accept': 'application/json',
-      },
-      body: jsonEncode({
-        'username': username,
-        'password': password,
-      }),
-    );
+    final response = await _client
+        .post(
+          url,
+          headers: {
+            'Content-Type': 'application/json',
+            'Accept': 'application/json',
+          },
+          body: jsonEncode({
+            'username': username,
+            'password': password,
+          }),
+        )
+        .timeout(_requestTimeout);
 
-    final data = jsonDecode(response.body);
+    final data = _tryDecodeJson(response.body);
 
-    if (response.statusCode == 200) {
+    if (response.statusCode == 200 && data is Map) {
       final access = data['access'];
       final refresh = data['refresh'];
 
@@ -102,7 +140,7 @@ class ApiService {
 
       return Map<String, dynamic>.from(data);
     } else {
-      throw Exception('Login Error: ${response.statusCode} - ${response.body}');
+      throw Exception(_formatError('Login Error', response));
     }
   }
 
@@ -117,13 +155,15 @@ class ApiService {
   static Future<List<dynamic>> getReports() async {
     final url = Uri.parse('$baseUrl/api/stress/');
 
-    final response = await http.get(
-      url,
-      headers: await getAuthHeaders(),
-    );
+    final response = await _client
+        .get(
+          url,
+          headers: await getAuthHeaders(),
+        )
+        .timeout(_requestTimeout);
 
     if (response.statusCode == 200) {
-      final data = jsonDecode(response.body);
+      final data = _tryDecodeJson(response.body);
 
       if (data is List) {
         return data;
@@ -135,9 +175,7 @@ class ApiService {
 
       throw Exception('Unexpected API response format');
     } else {
-      throw Exception(
-        'History API Error: ${response.statusCode} - ${response.body}',
-      );
+      throw Exception(_formatError('History API Error', response));
     }
   }
 
@@ -152,30 +190,30 @@ class ApiService {
   }) async {
     final url = Uri.parse('$baseUrl/api/typing-analysis/');
 
-    final response = await http.post(
-      url,
-      headers: {
-        'Content-Type': 'application/json',
-        'Accept': 'application/json',
-      },
-      body: jsonEncode({
-        'chars_per_sec': charsPerSec,
-        'mistakes_per_char': mistakesPerChar,
-        'difficulty_score': difficultyScore,
-        'word_mistake_rate': wordMistakeRate,
-        'accuracy_percent': accuracyPercent,
-        'sleep_hours': sleepHours,
-      }),
-    );
+    final response = await _client
+        .post(
+          url,
+          headers: {
+            'Content-Type': 'application/json',
+            'Accept': 'application/json',
+          },
+          body: jsonEncode({
+            'chars_per_sec': charsPerSec,
+            'mistakes_per_char': mistakesPerChar,
+            'difficulty_score': difficultyScore,
+            'word_mistake_rate': wordMistakeRate,
+            'accuracy_percent': accuracyPercent,
+            'sleep_hours': sleepHours,
+          }),
+        )
+        .timeout(_requestTimeout);
 
-    final data = jsonDecode(response.body);
+    final data = _tryDecodeJson(response.body);
 
-    if (response.statusCode == 200) {
+    if (response.statusCode == 200 && data is Map) {
       return Map<String, dynamic>.from(data);
     } else {
-      throw Exception(
-        'Typing API Error: ${response.statusCode} - ${response.body}',
-      );
+      throw Exception(_formatError('Typing API Error', response));
     }
   }
 
@@ -187,25 +225,25 @@ class ApiService {
   }) async {
     final url = Uri.parse('$baseUrl/api/combined-analysis/');
 
-    final response = await http.post(
-      url,
-      headers: await getAuthHeaders(),
-      body: jsonEncode({
-        'face_score': faceScore,
-        'voice_score': voiceScore,
-        'typing_score': typingScore,
-      }),
-    );
+    final response = await _client
+        .post(
+          url,
+          headers: await getAuthHeaders(),
+          body: jsonEncode({
+            'face_score': faceScore,
+            'voice_score': voiceScore,
+            'typing_score': typingScore,
+          }),
+        )
+        .timeout(_requestTimeout);
 
-    final data = jsonDecode(response.body);
+    final data = _tryDecodeJson(response.body);
 
-    if (response.statusCode == 200 ||
-        response.statusCode == 201) {
+    if ((response.statusCode == 200 || response.statusCode == 201) &&
+        data is Map) {
       return Map<String, dynamic>.from(data);
     } else {
-      throw Exception(
-        'Combined API Error: ${response.statusCode} - ${response.body}',
-      );
+      throw Exception(_formatError('Combined API Error', response));
     }
   }
 }

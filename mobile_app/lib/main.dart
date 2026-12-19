@@ -7,6 +7,8 @@ import 'typing_analysis.dart';
 import 'recommendation.dart';
 
 void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  ApiService.warmUpServer();
   runApp(const StressDetectionApp());
 }
 

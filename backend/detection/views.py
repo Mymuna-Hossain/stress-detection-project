@@ -1,11 +1,8 @@
 
 import os
+import math
 import tempfile
 import logging
-import joblib
-import numpy as np
-import librosa
-import cv2
 
 from pathlib import Path
 from functools import lru_cache
@@ -44,6 +41,7 @@ TYPING_MODEL_PATH = BASE_DIR / "ml_models" / "stress_model.pkl"
 
 @lru_cache(maxsize=1)
 def load_voice_model():
+    import joblib
 
     if not VOICE_MODEL_PATH.exists():
         raise FileNotFoundError(
@@ -87,6 +85,7 @@ def load_voice_model():
 
 @lru_cache(maxsize=1)
 def load_typing_model():
+    import joblib
 
     if not TYPING_MODEL_PATH.exists():
         raise FileNotFoundError(
@@ -154,6 +153,8 @@ def face_stress_analysis(request):
     temp_path = None
 
     try:
+        import cv2
+        import numpy as np
 
         suffix = os.path.splitext(uploaded_image.name)[1] or ".jpg"
 
@@ -289,6 +290,9 @@ class VoiceAnalysisView(APIView):
         temp_path = None
 
         try:
+            import librosa
+            import numpy as np
+
             voice_model, feature_columns = load_voice_model()
 
             suffix = os.path.splitext(audio_file.name)[1] or ".wav"
@@ -506,6 +510,7 @@ def typing_stress_analysis(request):
         )
 
     try:
+        import numpy as np
 
         values = [
             float(request.data[name])
@@ -613,7 +618,7 @@ def combined_stress_analysis(request):
         ]
 
         if any(
-            not np.isfinite(score) or score < 0 or score > 100
+            not math.isfinite(score) or score < 0 or score > 100
             for score in scores
         ):
             return Response(
@@ -697,3 +702,13 @@ class RegisterView(generics.CreateAPIView):
 
     serializer_class = RegisterSerializer
     permission_classes = [AllowAny]
+
+
+# =====================================================
+# HEALTH CHECK API (lightweight warm-up endpoint)
+# =====================================================
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def health_check(request):
+    return Response({"status": "ok"}, status=status.HTTP_200_OK)
