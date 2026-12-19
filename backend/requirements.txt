@@ -1,0 +1,15 @@
+Django
+djangorestframework
+djangorestframework-simplejwt
+django-cors-headers
+python-dotenv
+whitenoise
+gunicorn
+joblib
+numpy
+librosa
+soundfile
+opencv-python-headless
+deepface
+scikit-learn
+pandas

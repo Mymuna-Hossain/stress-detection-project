@@ -1,0 +1,36 @@
+# Environment & Secrets
+.env
+**/.env
+*.pem
+
+# Python / Django
+__pycache__/
+*.py[cod]
+*$py.class
+venv/
+.venv/
+env/
+db.sqlite3
+staticfiles/
+media/
+*.log
+
+# Flutter / Dart
+**/build/
+**/.dart_tool/
+**/.flutter-plugins
+**/.flutter-plugins-dependencies
+**/*.iml
+**/.idea/
+**/android/local.properties
+**/android/.gradle/
+**/ios/Pods/
+**/ios/Flutter/Generated.xcconfig
+**/ios/Flutter/flutter_export_environment.sh
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.postman/
+postman/
