@@ -84,7 +84,8 @@ class _VoiceAnalysisPageState extends State<VoiceAnalysisPage> {
       if (!mounted) return;
 
       setState(() {
-        status = 'Could not start recording: $e';
+        status =
+            'Could not start recording. Please allow microphone access and try again.';
       });
     }
   }
@@ -127,7 +128,13 @@ class _VoiceAnalysisPageState extends State<VoiceAnalysisPage> {
 
       if (response.statusCode == 502 || response.statusCode == 503) {
         throw Exception(
-          'Server is waking up. Please try again in a few seconds.',
+          'Service is starting up. Please wait a moment and try again.',
+        );
+      }
+
+      if (response.statusCode >= 500) {
+        throw Exception(
+          'Could not analyze your voice right now. Please try again.',
         );
       }
 
@@ -136,12 +143,14 @@ class _VoiceAnalysisPageState extends State<VoiceAnalysisPage> {
         decoded = jsonDecode(response.body);
       } catch (_) {
         throw Exception(
-          'Server returned an unexpected response. Please try again.',
+          'Could not analyze your voice right now. Please try again.',
         );
       }
 
       if (decoded is! Map) {
-        throw Exception('Unexpected API response.');
+        throw Exception(
+          'Could not analyze your voice right now. Please try again.',
+        );
       }
 
       final data = Map<String, dynamic>.from(decoded);
@@ -149,7 +158,7 @@ class _VoiceAnalysisPageState extends State<VoiceAnalysisPage> {
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw Exception(
           data['error']?.toString() ??
-              'Voice analysis failed (${response.statusCode}).',
+              'Could not analyze your voice right now. Please try again.',
         );
       }
       final score =
@@ -179,7 +188,14 @@ class _VoiceAnalysisPageState extends State<VoiceAnalysisPage> {
       if (!mounted) return;
 
       setState(() {
-        status = 'Request timed out. Please try again.';
+        status = 'Connection timed out. Please try again.';
+      });
+    } on http.ClientException {
+      if (!mounted) return;
+
+      setState(() {
+        status =
+            'No internet connection. Please check your network and try again.';
       });
     } catch (e) {
       if (!mounted) return;

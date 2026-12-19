@@ -90,7 +90,8 @@ class _FaceAnalysisPageState extends State<FaceAnalysisPage> {
 
       setState(() {
         cameraReady = false;
-        message = 'Could not open camera:\n$e';
+        message =
+            'Could not open the camera. Please allow camera permission and try again.';
       });
     } finally {
       if (mounted) {
@@ -164,23 +165,35 @@ class _FaceAnalysisPageState extends State<FaceAnalysisPage> {
       if (streamedResponse.statusCode == 502 ||
           streamedResponse.statusCode == 503) {
         throw Exception(
-          'Server is waking up. Please try again in a few seconds.',
+          'Service is starting up. Please wait a moment and try again.',
+        );
+      }
+
+      if (streamedResponse.statusCode >= 500) {
+        throw Exception(
+          'Could not analyze your photo right now. Please try again.',
         );
       }
 
       if (responseText.isEmpty) {
-        throw Exception('Empty response from server.');
+        throw Exception(
+          'Could not analyze your photo right now. Please try again.',
+        );
       }
 
       dynamic decoded;
       try {
         decoded = jsonDecode(responseText);
       } catch (_) {
-        throw Exception('Server returned an unexpected response. Please try again.');
+        throw Exception(
+          'Could not analyze your photo right now. Please try again.',
+        );
       }
 
       if (decoded is! Map) {
-        throw Exception('Unexpected API response.');
+        throw Exception(
+          'Could not analyze your photo right now. Please try again.',
+        );
       }
 
       final data = Map<String, dynamic>.from(decoded);
@@ -189,7 +202,7 @@ class _FaceAnalysisPageState extends State<FaceAnalysisPage> {
           streamedResponse.statusCode >= 300) {
         throw Exception(
           data['error']?.toString() ??
-              'Face analysis failed (${streamedResponse.statusCode}).',
+              'Could not analyze your photo right now. Please try again.',
         );
       }
 
@@ -233,7 +246,14 @@ class _FaceAnalysisPageState extends State<FaceAnalysisPage> {
       if (!mounted) return;
 
       setState(() {
-        message = 'Request timed out. Please try again.';
+        message = 'Connection timed out. Please try again.';
+      });
+    } on http.ClientException {
+      if (!mounted) return;
+
+      setState(() {
+        message =
+            'No internet connection. Please check your network and try again.';
       });
     } catch (e) {
       if (!mounted) return;

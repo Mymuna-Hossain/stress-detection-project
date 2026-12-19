@@ -323,7 +323,7 @@ def face_stress_analysis(request):
     except Exception:
         logger.exception("FACE ANALYSIS FAILED")
         return Response(
-            {"error": "Face analysis failed. Check server logs."},
+            {"error": "Unable to analyze the photo right now. Please try again."},
             status=status.HTTP_500_INTERNAL_SERVER_ERROR
         )
 
@@ -546,12 +546,11 @@ class VoiceAnalysisView(APIView):
                 )
             })
 
-        except Exception as e:
+        except Exception:
             logger.exception("VOICE ANALYSIS FAILED")
             return Response(
                 {
-                    "error": "Voice analysis failed",
-                    "details": str(e)
+                    "error": "Unable to analyze your voice right now. Please try again."
                 },
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
@@ -653,21 +652,21 @@ def typing_stress_analysis(request):
             status=status.HTTP_200_OK
         )
 
-    except (TypeError, ValueError) as e:
+    except (TypeError, ValueError):
 
         logger.exception("TYPING INPUT OR PREDICTION ERROR")
 
         return Response(
-            {"error": str(e)},
+            {"error": "Invalid typing input. Please try again."},
             status=status.HTTP_400_BAD_REQUEST
         )
 
-    except Exception as e:
+    except Exception:
 
         logger.exception("TYPING ANALYSIS FAILED")
 
         return Response(
-            {"error": str(e)},
+            {"error": "Unable to analyze typing data right now. Please try again."},
             status=status.HTTP_500_INTERNAL_SERVER_ERROR
         )
 

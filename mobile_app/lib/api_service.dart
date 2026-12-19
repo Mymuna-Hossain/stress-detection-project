@@ -34,7 +34,10 @@ class ApiService {
       return 'Invalid username or password. Please try again.';
     }
     if (response.statusCode == 502 || response.statusCode == 503) {
-      return 'Server is waking up. Please try again in a few seconds.';
+      return 'Service is starting up. Please wait a moment and try again.';
+    }
+    if (response.statusCode >= 500) {
+      return 'Something went wrong on our end. Please try again in a moment.';
     }
 
     final decoded = _tryDecodeJson(response.body);
@@ -62,10 +65,10 @@ class ApiService {
     try {
       return await request.timeout(_requestTimeout);
     } on TimeoutException {
-      throw const ApiException('Request timed out. Please try again.');
+      throw const ApiException('Connection timed out. Please try again.');
     } on http.ClientException {
       throw const ApiException(
-        'Unable to reach server. Check your internet connection.',
+        'No internet connection. Please check your network and try again.',
       );
     }
   }
@@ -168,7 +171,7 @@ class ApiService {
       final refresh = data['refresh'];
 
       if (access == null || refresh == null) {
-        throw const ApiException('Login response does not contain tokens.');
+        throw const ApiException('Unable to sign in right now. Please try again.');
       }
 
       await saveTokens(
@@ -211,7 +214,7 @@ class ApiService {
         return data['results'];
       }
 
-      throw const ApiException('Unexpected response from server.');
+      throw const ApiException('Unable to load your history right now. Please try again.');
     } else {
       throw ApiException(_formatError('history', response));
     }

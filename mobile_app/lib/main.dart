@@ -756,7 +756,7 @@ class HomePage extends StatelessWidget {
                   onPressed: () async {
                     ScaffoldMessenger.of(context).showSnackBar(
                       const SnackBar(
-                        content: Text('Connecting to Django...'),
+                        content: Text('Checking connection...'),
                       ),
                     );
 
@@ -776,19 +776,19 @@ class HomePage extends StatelessWidget {
                     } catch (e) {
                       if (!context.mounted) return;
 
-                      debugPrint('Django API error: $e');
+                      debugPrint('Connection check error: $e');
 
                       ScaffoldMessenger.of(context).showSnackBar(
                         const SnackBar(
                           content: Text(
-                            'Connection failed. Check Django server.',
+                            'Unable to connect right now. Please try again.',
                           ),
                         ),
                       );
                     }
                   },
                   icon: const Icon(Icons.cloud_done_outlined),
-                  label: const Text('Test Django API'),
+                  label: const Text('Check Connection'),
                   style: OutlinedButton.styleFrom(
                     foregroundColor: purple,
                     side: const BorderSide(color: purple),
@@ -924,7 +924,9 @@ class _CombinedAnalysisPageState extends State<CombinedAnalysisPage> {
 
       setState(() {
         loading = false;
-        errorMessage = 'Analysis failed. Please check the Django server.';
+        errorMessage = e is ApiException
+            ? e.message
+            : 'Could not complete stress analysis. Please try again.';
       });
 
       debugPrint('Combined analysis error: $e');
@@ -1137,7 +1139,9 @@ class _StressHistoryPageState extends State<StressHistoryPage> {
 
       setState(() {
         loading = false;
-        errorMessage = e.toString();
+        errorMessage = e is ApiException
+            ? e.message
+            : 'Could not load your history right now. Please try again.';
       });
 
       debugPrint('History loading error: $e');
