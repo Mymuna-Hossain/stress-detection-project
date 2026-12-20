@@ -10,7 +10,7 @@ from .views import (
     health_check,
 
 )
-from rest_framework_simplejwt.views import TokenObtainPairView
+from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
 
 urlpatterns = [
@@ -23,4 +23,5 @@ urlpatterns = [
     path('combined-analysis/', combined_stress_analysis, name='combined-analysis'),
     path('register/', RegisterView.as_view(), name='register'),
     path('login/', TokenObtainPairView.as_view(), name='login'),
+    path('token/refresh/', TokenRefreshView.as_view(), name='token-refresh'),
 ]

@@ -33,6 +33,9 @@ class ApiService {
     if (context == 'login' && response.statusCode == 401) {
       return 'Invalid username or password. Please try again.';
     }
+    if (response.statusCode == 401) {
+      return 'Your session has expired. Please log in again.';
+    }
     if (response.statusCode == 502 || response.statusCode == 503) {
       return 'Service is starting up. Please wait a moment and try again.';
     }
@@ -73,6 +76,28 @@ class ApiService {
     }
   }
 
+  // Execute an authenticated request; if access token expired (401), refresh and retry once
+  static Future<http.Response> _sendAuthenticated(
+    Future<http.Response> Function(Map<String, String> headers) requestBuilder,
+  ) async {
+    var response = await _send(requestBuilder(await getAuthHeaders()));
+
+    if (response.statusCode == 401) {
+      final refreshed = await refreshAccessToken();
+      if (refreshed) {
+        response = await _send(requestBuilder(await getAuthHeaders()));
+      }
+      if (response.statusCode == 401) {
+        await logout();
+        throw const ApiException(
+          'Your session has expired. Please log in again.',
+        );
+      }
+    }
+
+    return response;
+  }
+
   // Wake up Render backend silently in the background when the app starts
   static Future<void> warmUpServer() async {
     try {
@@ -84,7 +109,7 @@ class ApiService {
     }
   }
 
-  // Save JWT tokens after login
+  // Save JWT tokens after login/refresh
   static Future<void> saveTokens({
     required String access,
     required String refresh,
@@ -98,6 +123,48 @@ class ApiService {
   static Future<String?> getAccessToken() async {
     final prefs = await SharedPreferences.getInstance();
     return prefs.getString('access_token');
+  }
+
+  // Get saved refresh token
+  static Future<String?> getRefreshToken() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString('refresh_token');
+  }
+
+  // Exchange refresh token for a new access token
+  static Future<bool> refreshAccessToken() async {
+    final refreshToken = await getRefreshToken();
+    if (refreshToken == null || refreshToken.isEmpty) {
+      return false;
+    }
+
+    try {
+      final response = await _send(
+        _client.post(
+          Uri.parse('$baseUrl/api/token/refresh/'),
+          headers: {
+            'Content-Type': 'application/json',
+            'Accept': 'application/json',
+          },
+          body: jsonEncode({'refresh': refreshToken}),
+        ),
+      );
+
+      if (response.statusCode == 200) {
+        final data = _tryDecodeJson(response.body);
+        if (data is Map && data['access'] is String) {
+          final newAccess = data['access'] as String;
+          final newRefresh =
+              data['refresh'] is String ? data['refresh'] as String : refreshToken;
+          await saveTokens(access: newAccess, refresh: newRefresh);
+          return true;
+        }
+      }
+    } catch (_) {
+      // Treat refresh failure as expired session
+    }
+
+    return false;
   }
 
   // Get authorization headers
@@ -196,11 +263,8 @@ class ApiService {
   static Future<List<dynamic>> getReports() async {
     final url = Uri.parse('$baseUrl/api/stress/');
 
-    final response = await _send(
-      _client.get(
-        url,
-        headers: await getAuthHeaders(),
-      ),
+    final response = await _sendAuthenticated(
+      (headers) => _client.get(url, headers: headers),
     );
 
     if (response.statusCode == 200) {
@@ -214,7 +278,9 @@ class ApiService {
         return data['results'];
       }
 
-      throw const ApiException('Unable to load your history right now. Please try again.');
+      throw const ApiException(
+        'Unable to load your history right now. Please try again.',
+      );
     } else {
       throw ApiException(_formatError('history', response));
     }
@@ -266,10 +332,10 @@ class ApiService {
   }) async {
     final url = Uri.parse('$baseUrl/api/combined-analysis/');
 
-    final response = await _send(
-      _client.post(
+    final response = await _sendAuthenticated(
+      (headers) => _client.post(
         url,
-        headers: await getAuthHeaders(),
+        headers: headers,
         body: jsonEncode({
           'face_score': faceScore,
           'voice_score': voiceScore,
